@@ -82,6 +82,7 @@ from .llm import (
     DEFAULT_MAX_MODEL_LEN,
     add_model_args,
     build_extra_body,
+    chat_request_timeout,
     chat_with_retry,
     compute_max_tokens,
     count_prompt_tokens,
@@ -2873,7 +2874,7 @@ async def async_main():
         api_key=api_key,
         base_url=args.model_url,
         default_headers=default_headers(args),
-        timeout=(15.0, 120.0, 120.0, 120.0),
+        timeout=chat_request_timeout(120.0),
     )
     extra_body = build_extra_body(args)
     search_server_url = resolve_search_server(args.search_server)

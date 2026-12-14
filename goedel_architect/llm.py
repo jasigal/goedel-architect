@@ -433,6 +433,11 @@ async def chat_with_retry(client, *, max_retries: int = 12, tag: str,
 #  Model / provider options shared by the stage CLIs
 # ---------------------------------------------------------------------------
 
+def chat_request_timeout(seconds: float) -> tuple[float, float, float, float]:
+    """Return connect, read, write, and pool timeouts for either SDK transport."""
+    return (15.0, seconds, seconds, seconds)
+
+
 def add_model_args(parser, *, x_title: str) -> None:
     """Add the model, endpoint, provider, and reasoning options."""
     parser.add_argument("--model-url", default="https://openrouter.ai/api/v1",

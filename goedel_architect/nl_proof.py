@@ -41,7 +41,7 @@ from typing import Any
 import openai
 
 from . import prompts
-from .llm import create_chat_stream
+from .llm import chat_request_timeout, create_chat_stream
 
 # Fixed name (not __name__): when run with `python -m`, __name__ is "__main__".
 log = logging.getLogger("goedel_architect.nl_proof")
@@ -821,7 +821,7 @@ async def main_async(args: argparse.Namespace) -> None:
     api_key = _get_api_key(args.api_key_env)
     client = openai.AsyncOpenAI(
         base_url=args.model_url, api_key=api_key,
-        timeout=(15.0, args.request_timeout, args.request_timeout, args.request_timeout),
+        timeout=chat_request_timeout(args.request_timeout),
     )
     extra_body = _build_extra_body(args.provider, args.reasoning_effort,
                                    args.model_url)

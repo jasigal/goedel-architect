@@ -132,12 +132,10 @@ export OPENROUTER_API_KEY=...
 Any model on OpenRouter works (`--model`). Other OpenAI-compatible endpoints
 also work (`--model-url`, `--api-key-env`).
 
-GPT 6.1 Luna uses the Responses API for reasoning and tool calls. Set
-`--model` to the Luna model ID from your provider and `--model-url` to its
-API base URL, such as `https://api.openai.com/v1`. The CLI selects Responses
-automatically for GPT 6.1 and Luna model IDs. Use `--model-api responses`
-for a provider alias or `--model-api chat` to select Chat Completions.
-Responses uses `--reasoning-effort` and the provider's sampling defaults.
+The CLI uses Chat Completions by default. For endpoints that provide the
+Responses API, set `--model-api responses` and supply the provider's model ID
+and API base URL with `--model` and `--model-url`. Responses uses
+`--reasoning-effort` and the provider's sampling defaults.
 
 Mathlib search uses the public [LeanSearch](https://leansearch.net) API. If it
 is unreachable, the pipeline turns search off and runs without it. You can

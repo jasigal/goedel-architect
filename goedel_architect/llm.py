@@ -20,7 +20,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -217,19 +216,13 @@ class ModelClient(AsyncOpenAI):
         self.model_api = model_api
         self.reasoning_effort = reasoning_effort
 
-    def uses_responses(self, model: str) -> bool:
-        if self.model_api != "auto":
-            return self.model_api == "responses"
-        name = model.rsplit("/", 1)[-1].lower()
-        return bool(re.search(r"^(?:gpt-6[.-]1|luna)(?:$|[-_.])", name))
-
 
 _completion_token_models: WeakKeyDictionary = WeakKeyDictionary()
 
 
 async def create_chat_stream(client, **kwargs):
     """Open a chat-shaped stream using the API selected for this model."""
-    if isinstance(client, ModelClient) and client.uses_responses(kwargs["model"]):
+    if isinstance(client, ModelClient) and client.model_api == "responses":
         return await create_responses_stream(client, **kwargs)
 
     create = client.chat.completions.create
@@ -466,18 +459,12 @@ def chat_request_timeout(seconds: float) -> tuple[float, float, float, float]:
     return (15.0, seconds, seconds, seconds)
 
 
-def add_model_api_arg(parser) -> None:
-    parser.add_argument(
-        "--model-api", choices=["auto", "chat", "responses"], default="auto",
-        help="Model API (auto selects Responses for GPT 6.1 and Luna models)",
-    )
-
-
 def add_model_args(parser, *, x_title: str) -> None:
     """Add the model, endpoint, provider, and reasoning options."""
     parser.add_argument("--model-url", default="https://openrouter.ai/api/v1",
                         help="OpenRouter base URL (or any OpenAI-compatible endpoint)")
-    add_model_api_arg(parser)
+    parser.add_argument("--model-api", choices=["chat", "responses"], default="chat",
+                        help="API to use for model requests")
     parser.add_argument("--model-name", default="deepseek/deepseek-v4-flash",
                         help="Model slug on the endpoint")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY",

@@ -33,7 +33,6 @@ from pathlib import Path
 import httpx
 
 from .lean import DEFAULT_LEAN_SERVER
-from .llm import add_model_api_arg
 from .search import DEFAULT_SEARCH_SERVER, resolve_search_server
 
 # Options that a resumed run takes from its frozen `run_config.json`
@@ -62,7 +61,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g = p.add_argument_group("model (any model on OpenRouter, or any OpenAI-compatible endpoint)")
     g.add_argument("--model", default="deepseek/deepseek-v4-flash")
     g.add_argument("--model-url", default="https://openrouter.ai/api/v1")
-    add_model_api_arg(g)
+    g.add_argument("--model-api", choices=["chat", "responses"], default="chat",
+                   help="API to use for model requests")
     g.add_argument("--api-key-env", default="OPENROUTER_API_KEY",
                    help="environment variable holding the API key")
     g.add_argument("--provider", default="DeepSeek",
@@ -179,7 +179,8 @@ def resolve_config(args: argparse.Namespace, argv: list[str]) -> argparse.Namesp
         print(f"[resume] replaying options from {config_path}")
         given = {a.split("=", 1)[0] for a in argv if a.startswith("--")}
         for k, v in frozen.items():
-            if k in _NOT_FROZEN:
+            # Older runs saved automatic routing. Use the current API selection.
+            if k in _NOT_FROZEN or (k == "model_api" and v == "auto"):
                 continue
             flag = "--" + k.replace("_", "-")
             if flag in given and getattr(args, k, v) != v:

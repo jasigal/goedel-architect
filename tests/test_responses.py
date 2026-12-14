@@ -1,11 +1,13 @@
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 
 from goedel_architect.llm import ModelClient, call_chat_streaming
 from goedel_architect.nl_proof import call_model
-from goedel_architect.pipeline import model_args, parse_args
+from goedel_architect.pipeline import model_args, parse_args, resolve_config
 
 
 REASONING = {
@@ -50,7 +52,7 @@ def events(output, *, status="completed", reason=None):
     )
 
 
-def mock_client(handler, mode="auto", effort="high"):
+def mock_client(handler, mode="responses", effort="high"):
     return ModelClient(
         api_key="test", base_url="https://example.test/v1", model_api=mode,
         reasoning_effort=effort,
@@ -135,3 +137,15 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
         args = parse_args(["problems.jsonl", "--model-api", "responses"])
         stage_args = model_args(args)
         self.assertEqual(stage_args[stage_args.index("--model-api") + 1], "responses")
+
+    def test_resume_accepts_explicit_selection_from_legacy_auto_config(self):
+        with TemporaryDirectory() as run_dir:
+            config = Path(run_dir) / "run_config.json"
+            config.write_text(json.dumps({"model_api": "auto"}))
+            argv = ["problems.jsonl", "--run-dir", run_dir, "--resume", "--model-api", "responses"]
+            args = resolve_config(parse_args(argv), argv)
+            self.assertEqual(args.model_api, "responses")
+
+    def test_chat_is_default_even_for_models_with_responses_support(self):
+        args = parse_args(["problems.jsonl", "--model", "gpt-6.1-luna"])
+        self.assertEqual(args.model_api, "chat")

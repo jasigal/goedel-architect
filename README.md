@@ -59,11 +59,29 @@ Supporting modules:
 
 ## Setup
 
-**1. Python** (≥ 3.10):
+**1. Install the CLI with uv or Nix.**
+
+With [uv](https://docs.astral.sh/uv/) and Python 3.10 or newer, install the
+dependencies from `uv.lock`:
 
 ```bash
-pip install -e .
+uv sync --locked
+uv run --locked goedel-architect --help
 ```
+
+With [Nix](https://nixos.org/download/) and flakes enabled, build or run the
+CLI from this checkout:
+
+```bash
+nix build
+./result/bin/goedel-architect --help
+nix run . -- --help
+```
+
+The flake uses uv2nix to build the Python 3.12 CLI from the same `uv.lock`.
+Both installation methods use the Lean server and LLM credentials below.
+Use `uv lock` after changing Python dependencies. Use `nix flake update`
+to update the Nix inputs pinned in `flake.lock`.
 
 **2. A Lean server with Mathlib and LeanArchitect.** The pipeline compiles
 through [kimina-lean-server](https://github.com/project-numina/kimina-lean-server).
@@ -105,7 +123,13 @@ and expects `{"records": [...]}` back. Each record needs `name_pp` and
 ## Run
 
 ```bash
-python -m goedel_architect examples/problems.jsonl --run-dir runs/demo
+uv run --locked goedel-architect examples/problems.jsonl --run-dir runs/demo
+```
+
+With Nix, run the same example with:
+
+```bash
+nix run . -- examples/problems.jsonl --run-dir runs/demo
 ```
 
 The input is a JSONL file of `{"problem_id", "formal_statement"}` rows. Each
@@ -138,14 +162,16 @@ summary.json                      solved problems
 
 Each stage directory has `traces.jsonl` (full conversations), `summary.json`
 (tokens, cost, solve rates) and `session.log`. Each stage also runs on its own:
-`python -m goedel_architect.{nl_proof,blueprint,prover,refine} --help`.
+`uv run --locked python -m goedel_architect.<stage> --help`, where
+`<stage>` is `nl_proof`, `blueprint`, `prover` or `refine`. With Nix,
+use `./result/bin/python` after `nix build`.
 
 Before trusting a result, re-check every claimed proof. The check compares
 the signature verbatim with the official statement, recompiles the file, and
 audits the axioms:
 
 ```bash
-python -m goedel_architect.verify runs/demo --statements examples/problems.jsonl
+uv run --locked python -m goedel_architect.verify runs/demo --statements examples/problems.jsonl
 ```
 
 ## Citation

@@ -78,15 +78,30 @@ nix build
 nix run . -- --help
 ```
 
-The flake uses uv2nix to build the Python 3.12 CLI from the same `uv.lock`.
-Both installation methods use the Lean server and LLM credentials below.
+The default Nix package includes the Python 3.12 CLI and the local Lean
+server. If you already have a Lean server, use `nix run .#goedel-architect`
+for the CLI on its own. Both Nix variants build the CLI from `uv.lock`
+using uv2nix. The CLI uses the Lean server and LLM credentials below.
 Use `uv lock` after changing Python dependencies. Use `nix flake update`
 to update the Nix inputs pinned in `flake.lock`.
 
-**2. A Lean server with Mathlib and LeanArchitect.** The pipeline compiles
-through [kimina-lean-server](https://github.com/project-numina/kimina-lean-server).
-[`lean/`](lean/) is a small Lean project that provides both libraries. It uses
-Lean v4.27.0; to change versions, set `lean-toolchain` and both `rev`s in
+**2. Start a Lean server with Mathlib and LeanArchitect.** The pipeline
+compiles through [Kimina Lean Server](https://github.com/project-numina/kimina-lean-server).
+With Nix, start the packaged server in its own terminal:
+
+```bash
+nix run .#lean-server
+```
+
+The server package includes Lean 4.27.0, the matching REPL, and the compiled
+Mathlib and LeanArchitect libraries. Nix builds the Lean libraries from their
+locked sources. The first build can take hours on a small machine. Kimina uses the uv2nix
+environment pinned in `nix/kimina/uv.lock`. This local server binds to
+`127.0.0.1:8000` by default and runs without database storage. After
+`nix build`, you can also start it with `./result/bin/goedel-architect-lean-server`.
+
+For a manual setup, [`lean/`](lean/) is the Lean project used by the server.
+To change versions manually, set `lean-toolchain` and both `rev`s in
 `lakefile.toml` to the same release tag.
 
 ```bash

@@ -11,7 +11,7 @@ by default) with native tool calling:
     connections, empty streams) back off exponentially up to `max_retries`;
   * prompt-token bookkeeping with a Hugging Face tokenizer when available
     (character estimate otherwise), used to size each request's
-    `max_tokens` within the model's context window.
+    completion token limit within the model's context window.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from weakref import WeakKeyDictionary
 
 import httpx
 from openai import APIConnectionError, APITimeoutError, BadRequestError
@@ -202,30 +203,43 @@ def _is_transient(e: Exception) -> bool:
     return False
 
 
+_completion_token_models: WeakKeyDictionary = WeakKeyDictionary()
+
+
 async def create_chat_stream(client, **kwargs):
-    """Retry once with the completion budget field required by the model."""
+    """Use the token limit field accepted by this client and model."""
     create = client.chat.completions.create
-    try:
+    extra_body = kwargs.get("extra_body") or {}
+    if ("max_tokens" not in kwargs or "max_completion_tokens" in kwargs
+            or "max_completion_tokens" in extra_body):
         return await create(**kwargs)
-    except BadRequestError as exc:
-        extra_body = kwargs.get("extra_body") or {}
-        if ("max_tokens" not in kwargs or "max_completion_tokens" in kwargs
-                or "max_completion_tokens" in extra_body):
-            raise
-        message = str(exc).lower().translate(str.maketrans("", "", "'\"`"))
-        if not (
-            (exc.param == "max_tokens" and exc.code == "unsupported_parameter")
-            or (
-                exc.param in (None, "max_tokens")
-                and "max_completion_tokens" in message
-                and ("unsupported parameter: max_tokens" in message
-                     or "max_tokens is not supported" in message)
-            )
-        ):
-            raise
-    # Older versions of the SDK accept the newer field through extra_body.
-    kwargs["extra_body"] = {**extra_body, "max_completion_tokens": kwargs.pop("max_tokens")}
-    return await create(**kwargs)
+
+    model = kwargs["model"]
+    completion_token_models = _completion_token_models.setdefault(client, set())
+    if model not in completion_token_models:
+        try:
+            return await create(**kwargs)
+        except BadRequestError as exc:
+            message = str(exc).lower().replace("'", "").replace('"', "").replace("`", "")
+            if not (
+                (exc.param == "max_tokens" and exc.code == "unsupported_parameter")
+                or (
+                    exc.param in (None, "max_tokens")
+                    and "max_completion_tokens" in message
+                    and ("unsupported parameter: max_tokens" in message
+                         or "max_tokens is not supported" in message)
+                )
+            ):
+                raise
+
+    # Older supported SDKs can send the field through extra_body.
+    kwargs["extra_body"] = {
+        **extra_body,
+        "max_completion_tokens": kwargs.pop("max_tokens"),
+    }
+    stream = await create(**kwargs)
+    completion_token_models.add(model)
+    return stream
 
 
 async def call_chat_streaming(client, **kwargs):

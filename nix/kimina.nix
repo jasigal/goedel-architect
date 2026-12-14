@@ -13,6 +13,9 @@ let
     chmod -R u+w "$out"
     # Optional database calls are already guarded by db.connected upstream.
     printf 'prisma = None\n' > "$out/server/prisma_client.py"
+    # Kimina already configures Loguru separately from the FastAPI constructor.
+    substituteInPlace "$out/server/main.py" \
+      --replace-fail '        logger=logger,' ""
     # Supply the compiled Lean import path directly, outside a mutable Lake project.
     substituteInPlace "$out/server/repl.py" \
       --replace-fail '            "lake",' "" \

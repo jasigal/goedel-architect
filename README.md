@@ -93,15 +93,16 @@ With Nix, start the packaged server in its own terminal:
 nix run .#lean-server
 ```
 
-The server package includes Lean 4.27.0, the matching REPL, and the compiled
-Mathlib and LeanArchitect libraries. Nix builds the Lean libraries from their
-locked sources. The first build can take hours on a small machine. Kimina uses the uv2nix
+The Nix package uses Lean 4.35.0, Mathlib, and Mathlib's dependencies
+from Nixpkgs. It builds the matching REPL and LeanArchitect from their
+locked sources. Nix can substitute the compiled Mathlib archive on
+platforms where the binary cache provides it. Kimina uses the uv2nix
 environment pinned in `nix/kimina/uv.lock`. This local server binds to
 `127.0.0.1:8000` by default and runs without database storage. After
 `nix build`, you can also start it with `./result/bin/goedel-architect-lean-server`.
 
-For a manual setup, [`lean/`](lean/) is the Lean project used by the server.
-To change versions manually, set `lean-toolchain` and both `rev`s in
+For a manual setup with Lean 4.27.0, use the [`lean/`](lean/) project.
+To change its version, set `lean-toolchain` and both `rev`s in
 `lakefile.toml` to the same release tag.
 
 ```bash
@@ -115,8 +116,11 @@ LEAN_SERVER_PROJECT_DIR=/path/to/goedel-architect/lean LEAN_SERVER_MAX_WAIT=3600
 
 The server listens on `http://localhost:8000/api/check`; pass another address
 with `--lean-server` or `LEAN_SERVER`. `LEAN_SERVER_MAX_REPLS` sets how many
-Lean processes run in parallel, and each needs a few GB of memory. The model's
-Lean code can run `#eval`, so run the server inside a container or sandbox.
+Lean processes run in parallel, and each needs a few GB of memory. The Nix
+server defaults to two threads per REPL and a 16 GiB virtual address-space
+limit per REPL on Linux. Set `LEAN_NUM_THREADS` and `LEAN_SERVER_MAX_REPL_MEM`
+to adjust them.
+The model's Lean code can run `#eval`, so run the server inside a container or sandbox.
 
 **3. An LLM API key.** The default is DeepSeek-V4-Flash on
 [OpenRouter](https://openrouter.ai):

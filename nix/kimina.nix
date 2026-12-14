@@ -37,7 +37,10 @@ writeShellApplication {
     export LEAN_SERVER_REPL_PATH="${lib.getExe lean.repl}"
     export LEAN_SERVER_PROJECT_DIR="${lean.project}"
     export LEAN_SYSROOT="${lean.toolchain}"
-    export LEAN_PATH="${lean.project}/lib/lean"
+    export LEAN_PATH="${lean.searchPath}"
+    # A full Mathlib import needs more address space with Lean 4.35.
+    export LEAN_SERVER_MAX_REPL_MEM="''${LEAN_SERVER_MAX_REPL_MEM:-16G}"
+    export LEAN_NUM_THREADS="''${LEAN_NUM_THREADS:-2}"
     export PYTHONPATH="${serverSources}:${serverSources}/client"
     cd "${serverSources}"
     exec ${kiminaEnv}/bin/python -m server "$@"

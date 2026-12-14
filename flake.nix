@@ -27,47 +27,12 @@
       flake = false;
     };
     repl = {
-      url = "github:leanprover-community/repl/0e9e6e2962ab0a51440513d9ee028c8aa66bb53b";
+      url = "github:leanprover-community/repl/58bdde1ff173117960083cc5a052a11d51c49ff1";
       flake = false;
     };
-    lean-LeanArchitect = {
-      url = "github:hanwenzhu/LeanArchitect/d7da3d7c0b38a32d107210e1c2e18283f0e66498";
-      flake = false;
-    };
-    lean-mathlib = {
-      url = "github:leanprover-community/mathlib4/a3a10db0e9d66acbebf76c5e6a135066525ac900";
-      flake = false;
-    };
-    lean-Cli = {
-      url = "github:mhuisi/lean4-cli/55c37290ff6186e2e965d68cf853a57c0702db82";
-      flake = false;
-    };
-    lean-batteries = {
-      url = "github:leanprover-community/batteries/b25b36a7caf8e237e7d1e6121543078a06777c8a";
-      flake = false;
-    };
-    lean-plausible = {
-      url = "github:leanprover-community/plausible/009dc1e6f2feb2c96c081537d80a0905b2c6498f";
-      flake = false;
-    };
-    lean-LeanSearchClient = {
-      url = "github:leanprover-community/LeanSearchClient/5ce7f0a355f522a952a3d678d696bd563bb4fd28";
-      flake = false;
-    };
-    lean-importGraph = {
-      url = "github:leanprover-community/import-graph/8f497d55985a189cea8020d9dc51260af1e41ad2";
-      flake = false;
-    };
-    lean-proofwidgets = {
-      url = "github:leanprover-community/ProofWidgets4/c04225ee7c0585effbd933662b3151f01b600e40";
-      flake = false;
-    };
-    lean-aesop = {
-      url = "github:leanprover-community/aesop/cb837cc26236ada03c81837bebe0acd9c70ced7d";
-      flake = false;
-    };
-    lean-Qq = {
-      url = "github:leanprover-community/quote4/bd58c9efe2086d56ca361807014141a860ddbf8c";
+
+    lean-architect = {
+      url = "github:hanwenzhu/LeanArchitect/9f3bb53916b9d6fa05b7777389e1844f82b1c9a6";
       flake = false;
     };
   };

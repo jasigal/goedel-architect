@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -27,9 +28,10 @@ from types import SimpleNamespace
 from weakref import WeakKeyDictionary
 
 import httpx
-from openai import APIConnectionError, APITimeoutError, BadRequestError
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, BadRequestError
 
 from .lean import _wait_for_with_count
+from .responses import create_responses_stream
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +123,12 @@ def _prepare_messages_for_template(messages: list[dict]) -> list[dict]:
 
 def count_prompt_tokens(tokenizer, messages: list[dict],
                         tools_overhead: int = 0) -> int:
+    # Replay metadata is opaque to the model's prompt tokenizer.
+    messages = [
+        {k: v for k, v in msg.items() if k != "responses_output"}
+        if "responses_output" in msg else msg
+        for msg in messages
+    ]
     try:
         template_msgs = _prepare_messages_for_template(messages)
         text = tokenizer.apply_chat_template(
@@ -203,11 +211,27 @@ def _is_transient(e: Exception) -> bool:
     return False
 
 
+class ModelClient(AsyncOpenAI):
+    def __init__(self, *, model_api: str, reasoning_effort: str, **kwargs):
+        super().__init__(**kwargs)
+        self.model_api = model_api
+        self.reasoning_effort = reasoning_effort
+
+    def uses_responses(self, model: str) -> bool:
+        if self.model_api != "auto":
+            return self.model_api == "responses"
+        name = model.rsplit("/", 1)[-1].lower()
+        return bool(re.search(r"^(?:gpt-6[.-]1|luna)(?:$|[-_.])", name))
+
+
 _completion_token_models: WeakKeyDictionary = WeakKeyDictionary()
 
 
 async def create_chat_stream(client, **kwargs):
-    """Use the token limit field accepted by this client and model."""
+    """Open a chat-shaped stream using the API selected for this model."""
+    if isinstance(client, ModelClient) and client.uses_responses(kwargs["model"]):
+        return await create_responses_stream(client, **kwargs)
+
     create = client.chat.completions.create
     extra_body = kwargs.get("extra_body") or {}
     if ("max_tokens" not in kwargs or "max_completion_tokens" in kwargs
@@ -243,7 +267,7 @@ async def create_chat_stream(client, **kwargs):
 
 
 async def call_chat_streaming(client, **kwargs):
-    """Call chat.completions.create with stream=True and assemble the result."""
+    """Assemble a streamed model turn and its usage."""
     kwargs = dict(kwargs)
     kwargs["stream"] = True
     kwargs.setdefault("stream_options", {"include_usage": True})
@@ -257,10 +281,13 @@ async def call_chat_streaming(client, **kwargs):
     cached_tokens = 0
     cost_usd: float = 0.0
     saw_content = False
+    responses_output = None
 
     stream = await create_chat_stream(client, **kwargs)
     try:
         async for chunk in stream:
+            if hasattr(chunk, "responses_output"):
+                responses_output = chunk.responses_output
             if chunk.usage:
                 prompt_tokens = chunk.usage.prompt_tokens or prompt_tokens
                 completion_tokens = chunk.usage.completion_tokens or completion_tokens
@@ -341,6 +368,7 @@ async def call_chat_streaming(client, **kwargs):
     msg = SimpleNamespace(
         content="".join(content_parts) or None,
         reasoning="".join(reasoning_parts) or None,
+        responses_output=responses_output,
         tool_calls=tc_list if tc_list else None,
     )
     choice = SimpleNamespace(message=msg, finish_reason=finish_reason)
@@ -438,10 +466,18 @@ def chat_request_timeout(seconds: float) -> tuple[float, float, float, float]:
     return (15.0, seconds, seconds, seconds)
 
 
+def add_model_api_arg(parser) -> None:
+    parser.add_argument(
+        "--model-api", choices=["auto", "chat", "responses"], default="auto",
+        help="Model API (auto selects Responses for GPT 6.1 and Luna models)",
+    )
+
+
 def add_model_args(parser, *, x_title: str) -> None:
     """Add the model, endpoint, provider, and reasoning options."""
     parser.add_argument("--model-url", default="https://openrouter.ai/api/v1",
                         help="OpenRouter base URL (or any OpenAI-compatible endpoint)")
+    add_model_api_arg(parser)
     parser.add_argument("--model-name", default="deepseek/deepseek-v4-flash",
                         help="Model slug on the endpoint")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY",

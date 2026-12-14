@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
-    "openai>=1.40",
+    "openai>=1.80",
     "httpx>=0.27",
     "transformers>=4.40",  # tokenizer for prompt-token counting (no PyTorch needed)
 ]

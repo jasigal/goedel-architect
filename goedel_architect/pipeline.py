@@ -33,6 +33,7 @@ from pathlib import Path
 import httpx
 
 from .lean import DEFAULT_LEAN_SERVER
+from .llm import add_model_api_arg
 from .search import DEFAULT_SEARCH_SERVER, resolve_search_server
 
 # Options that a resumed run takes from its frozen `run_config.json`
@@ -61,6 +62,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g = p.add_argument_group("model (any model on OpenRouter, or any OpenAI-compatible endpoint)")
     g.add_argument("--model", default="deepseek/deepseek-v4-flash")
     g.add_argument("--model-url", default="https://openrouter.ai/api/v1")
+    add_model_api_arg(g)
     g.add_argument("--api-key-env", default="OPENROUTER_API_KEY",
                    help="environment variable holding the API key")
     g.add_argument("--provider", default="DeepSeek",
@@ -299,6 +301,7 @@ def model_args(args: argparse.Namespace) -> list[str]:
     return [
         "--model-url", args.model_url,
         "--model-name", args.model,
+        "--model-api", args.model_api,
         "--api-key-env", args.api_key_env,
         "--provider", args.provider,
         "--reasoning-effort", args.reasoning_effort,
@@ -322,6 +325,7 @@ def run_nl_proof(args, run_dir: Path, env: dict) -> int:
         "--model-url", args.nl_model_url or args.model_url,
         "--api-key-env", args.nl_api_key_env or args.api_key_env,
         "--model-name", args.nl_model or args.model,
+        "--model-api", args.model_api,
         "--grader-model", args.nl_grader_model or args.model,
         "--provider", args.provider if args.nl_provider is None else args.nl_provider,
         "--reasoning-effort", args.nl_reasoning_effort or args.reasoning_effort,

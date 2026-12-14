@@ -41,7 +41,7 @@ from typing import Any
 import openai
 
 from . import prompts
-from .llm import chat_request_timeout, create_chat_stream
+from .llm import ModelClient, add_model_api_arg, chat_request_timeout, create_chat_stream
 
 # Fixed name (not __name__): when run with `python -m`, __name__ is "__main__".
 log = logging.getLogger("goedel_architect.nl_proof")
@@ -819,7 +819,9 @@ async def main_async(args: argparse.Namespace) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     api_key = _get_api_key(args.api_key_env)
-    client = openai.AsyncOpenAI(
+    client = ModelClient(
+        model_api=args.model_api,
+        reasoning_effort=args.reasoning_effort,
         base_url=args.model_url, api_key=api_key,
         timeout=chat_request_timeout(args.request_timeout),
     )
@@ -887,6 +889,7 @@ def _parse_args() -> argparse.Namespace:
                    help="skip pids that already have result.json")
     # Model
     p.add_argument("--model-url", default="https://openrouter.ai/api/v1")
+    add_model_api_arg(p)
     p.add_argument("--api-key-env", default="OPENROUTER_API_KEY",
                    help="env var name to read the API key from")
     p.add_argument("--model-name", default="deepseek/deepseek-v4-flash")

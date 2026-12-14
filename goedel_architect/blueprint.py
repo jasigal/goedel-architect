@@ -62,6 +62,7 @@ from .lean import (
 )
 from .llm import (
     DEFAULT_MAX_MODEL_LEN,
+    ModelClient,
     add_model_args,
     build_extra_body,
     chat_with_retry,
@@ -1304,6 +1305,8 @@ async def _run_problem_inner(
         assistant_msg: dict = {"role": "assistant", "content": content}
         if reasoning:
             assistant_msg["reasoning"] = reasoning
+        if msg.responses_output:
+            assistant_msg["responses_output"] = msg.responses_output
         if msg.tool_calls:
             tc_dicts = []
             for tc in msg.tool_calls:
@@ -1959,7 +1962,9 @@ async def async_main():
         concurrency = args.concurrency
         log.info("Concurrency: %d (explicit)", concurrency)
 
-    client = AsyncOpenAI(
+    client = ModelClient(
+        model_api=args.model_api,
+        reasoning_effort=args.reasoning_effort,
         api_key=api_key,
         base_url=args.model_url,
         default_headers=default_headers(args),

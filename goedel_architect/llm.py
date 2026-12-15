@@ -26,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-from openai import APIConnectionError, APITimeoutError
+from openai import APIConnectionError, APITimeoutError, BadRequestError
 
 from .lean import _wait_for_with_count
 
@@ -202,6 +202,32 @@ def _is_transient(e: Exception) -> bool:
     return False
 
 
+async def create_chat_stream(client, **kwargs):
+    """Retry once with the completion budget field required by the model."""
+    create = client.chat.completions.create
+    try:
+        return await create(**kwargs)
+    except BadRequestError as exc:
+        extra_body = kwargs.get("extra_body") or {}
+        if ("max_tokens" not in kwargs or "max_completion_tokens" in kwargs
+                or "max_completion_tokens" in extra_body):
+            raise
+        message = str(exc).lower().translate(str.maketrans("", "", "'\"`"))
+        if not (
+            (exc.param == "max_tokens" and exc.code == "unsupported_parameter")
+            or (
+                exc.param in (None, "max_tokens")
+                and "max_completion_tokens" in message
+                and ("unsupported parameter: max_tokens" in message
+                     or "max_tokens is not supported" in message)
+            )
+        ):
+            raise
+    # Older versions of the SDK accept the newer field through extra_body.
+    kwargs["extra_body"] = {**extra_body, "max_completion_tokens": kwargs.pop("max_tokens")}
+    return await create(**kwargs)
+
+
 async def call_chat_streaming(client, **kwargs):
     """Call chat.completions.create with stream=True and assemble the result."""
     kwargs = dict(kwargs)
@@ -218,7 +244,7 @@ async def call_chat_streaming(client, **kwargs):
     cost_usd: float = 0.0
     saw_content = False
 
-    stream = await client.chat.completions.create(**kwargs)
+    stream = await create_chat_stream(client, **kwargs)
     try:
         async for chunk in stream:
             if chunk.usage:

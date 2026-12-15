@@ -203,7 +203,8 @@ def _extract_sorry_using(
     the offset of the decl in the enclosing file, used to turn
     decl-local offsets into file-absolute ones for in-place
     substitution."""
-    m = re.search(r'\bsorry_using\s*\[([^\]]*)\]', decl_text)
+    masked = strip_lean_comments_and_strings(decl_text)
+    m = re.search(r"(?<![\w'.])sorry_using\s*\[([^\]]*)\]", masked)
     if not m:
         return [], -1, -1
     raw = m.group(1).strip()
@@ -236,6 +237,21 @@ _LET_VALUE_COLON_EQ_RE = re.compile(
 )
 
 
+def _find_declaration_assignment(masked: str) -> int | None:
+    """Locate the top-level assignment in text with comments and strings masked."""
+    depth = 0
+    for token in re.finditer(r':=|[()\[\]{}⟨⟩]', masked):
+        value = token.group()
+        if value == ':=':
+            if depth == 0 and not _LET_VALUE_COLON_EQ_RE.search(masked[:token.start()]):
+                return token.start()
+        elif value in '([{⟨':
+            depth += 1
+        else:
+            depth -= 1
+    return None
+
+
 def _split_signature_and_body(decl_text: str) -> tuple[str, str]:
     """Split a declaration into (signature, body) where `body` starts
     with `:=`. If no `:=` is found (e.g. a structure with `where`),
@@ -247,12 +263,10 @@ def _split_signature_and_body(decl_text: str) -> tuple[str, str]:
     not the declaration boundary.  Same heuristic as
     `_find_real_proof_by`: skip any `:=` immediately preceded by ``let
     <name>[: <type>]``."""
-    for m in re.finditer(r':=', decl_text):
-        pre = decl_text[:m.start()].rstrip()
-        if _LET_VALUE_COLON_EQ_RE.search(pre):
-            continue
-        return decl_text[:m.start()].rstrip(), decl_text[m.start():]
-    return decl_text, ""
+    assignment = _find_declaration_assignment(strip_lean_comments_and_strings(decl_text))
+    if assignment is None:
+        return decl_text, ""
+    return decl_text[:assignment].rstrip(), decl_text[assignment:]
 
 
 def _is_header_line(line: str) -> bool:
@@ -269,7 +283,7 @@ def split_header_body(code: str) -> tuple[str, str]:
     imports, set_option, open, universe, and namespace; body starts at
     the first declaration."""
     lines = code.split("\n")
-    for i, line in enumerate(lines):
+    for i, line in enumerate(strip_lean_comments_and_strings(code).split("\n")):
         if not _is_header_line(line):
             return "\n".join(lines[:i]), "\n".join(lines[i:])
     return code, ""
@@ -394,7 +408,7 @@ def parse_blueprint_file(code: str) -> tuple[str, list[BlueprintNode]]:
         sorry_start = sorry_end = -1
         is_target = False
         if kind in _TARGET_KINDS:
-            deps, ss, se = _extract_sorry_using(decl_source, decl_start)
+            deps, ss, se = _extract_sorry_using(body_source, decl_end - len(body_source))
             if ss >= 0:
                 depends_on = deps
                 sorry_start = ss
@@ -487,8 +501,11 @@ def check_balanced_comments(code: str) -> tuple[bool, str | None]:
     return True, None
 
 
+_CHAR_LITERAL_RE = re.compile(r"(?<![\w'»])'(?:[^'\\\n]|\\(?:[xu][0-9A-Fa-f]+|[^\n]))'")
+
+
 def strip_lean_comments_and_strings(code: str) -> str:
-    """Remove comments and string literals, preserving line structure.
+    """Mask comments, string literals, and character literals, preserving offsets.
 
     NOTE: If the code has an unbalanced `/- ... -/` block comment,
     this function will greedily consume the rest of the file as
@@ -498,6 +515,10 @@ def strip_lean_comments_and_strings(code: str) -> str:
     i = 0
     n = len(code)
     while i < n:
+        if code[i] == "'" and (literal := _CHAR_LITERAL_RE.match(code, i)):
+            result.append(' ' * (literal.end() - i))
+            i = literal.end()
+            continue
         if code[i] == '"':
             result.append(' ')
             i += 1
@@ -789,12 +810,11 @@ def _find_real_proof_by(text: str):
     construct inside the type signature.  Uses the same heuristic as
     `_split_signature_and_body`: skip any `:=` immediately preceded by
     ``let <name>[: <type>]``."""
-    for m in re.finditer(r':=\s*by\b', text):
-        pre = text[:m.start()].rstrip()
-        if _LET_VALUE_COLON_EQ_RE.search(pre):
-            continue
-        return m
-    return None
+    masked = strip_lean_comments_and_strings(text)
+    assignment = _find_declaration_assignment(masked)
+    if assignment is None:
+        return None
+    return re.compile(r':=\s*by\b').match(masked, assignment)
 
 
 def graft_proof_body(
@@ -1072,7 +1092,7 @@ def assemble_final_file(
             grafted = result.get("grafted")
             if grafted:
                 g_proof = None
-                by_match = re.search(r':=\s*by\b', grafted)
+                by_match = _find_real_proof_by(grafted)
                 if by_match:
                     g_proof = grafted[by_match.end():].rstrip()
                     g_proof = re.sub(

@@ -155,7 +155,7 @@ async def _search_gateway(
 
 
 def _is_leansearch(search_server_url: str) -> bool:
-    return (urlparse(search_server_url).hostname or "").endswith("leansearch.net")
+    return (urlparse(search_server_url).hostname or "").rstrip(".") == "leansearch.net"
 
 
 def _leansearch_record(item) -> dict:

@@ -218,10 +218,11 @@ def check_fd_limit(args: argparse.Namespace) -> None:
 
 def check_llm(args: argparse.Namespace) -> None:
     """The API key must be set (and, on OpenRouter, accepted)."""
-    for env_var in {args.api_key_env, args.nl_api_key_env or args.api_key_env}:
-        if not os.environ.get(env_var):
-            sys.exit(f"ERROR: set {env_var} to your API key.")
-    key = os.environ[args.api_key_env]
+    key = os.environ.get(args.api_key_env)
+    if not key:
+        sys.exit(f"ERROR: set {args.api_key_env} to your API key.")
+    if args.nl_proof and args.nl_api_key_env and not os.environ.get(args.nl_api_key_env):
+        sys.exit(f"ERROR: set {args.nl_api_key_env} to your API key.")
     base = args.model_url.rstrip("/")
     if "openrouter.ai" in base:
         # /models answers without a valid key; /key validates it.
@@ -254,19 +255,30 @@ def check_lean(args: argparse.Namespace) -> None:
     try:
         r = httpx.post(args.lean_server, json=payload, timeout=900)
         r.raise_for_status()
-        results = r.json().get("results") or [{}]
-        result = results[0]
+        result, = r.json()["results"]
+        if not isinstance(result, dict):
+            raise ValueError("invalid Lean snippet result")
     except Exception as e:
         sys.exit(f"ERROR: Lean server {args.lean_server} unreachable: "
                  f"{type(e).__name__}: {e}")
-    messages = (result.get("response") or {}).get("messages") or []
-    errors = [m.get("data", "") for m in messages if m.get("severity") == "error"]
-    if result.get("error") or errors:
-        sys.exit(f"ERROR: Lean server {args.lean_server} cannot compile "
-                 f"`import Mathlib` + `import Architect`: "
-                 f"{result.get('error') or errors[0][:300]}\n"
-                 f"Its Lean project must include Mathlib and LeanArchitect "
-                 f"(see lean/ in this repository).")
+    error = result.get("error")
+    response = result.get("response")
+    if not error and isinstance(response, dict):
+        error = response.get("message")
+        messages = response.get("messages")
+        if not error and isinstance(messages, list) and all(isinstance(m, dict) for m in messages):
+            for message in messages:
+                if message.get("severity") == "error":
+                    error = message.get("data") or "Lean reported a compiler error"
+                    break
+            if not error and any(m.get("severity") == "info" for m in messages):
+                return
+    if not error:
+        error = "no compiler output from `#check Nat`"
+    sys.exit(f"ERROR: Lean server {args.lean_server} cannot compile "
+             f"`import Mathlib` + `import Architect`: {str(error)[:300]}\n"
+             f"Its Lean project must include Mathlib and LeanArchitect "
+             f"(see lean/ in this repository).")
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +473,8 @@ def stage_summary(name: str, d: Path) -> None:
     if "solved" in s and "completed" in s:
         print(f"  NL proofs accepted: {s['solved']}/{s['completed']}")
     if "solved_any_sample" in s and "total_problems" in s:
-        print(f"  solved (any sample): {s['solved_any_sample']}/{s['total_problems']} "
+        metric = "all nodes solved" if "assembled_any_sample" in s else "solved"
+        print(f"  {metric} (any sample): {s['solved_any_sample']}/{s['total_problems']} "
               f"({s.get('solve_rate_any', 0) * 100:.1f}%)")
     if "assembled_any_sample" in s and "total_problems" in s:
         print(f"  assembled (any sample): {s['assembled_any_sample']}/{s['total_problems']} "
@@ -476,19 +489,18 @@ def rollup(run_dir: Path, n_iters: int) -> dict:
         path = run_dir / f"iter{k:02d}" / "prove" / "traces.jsonl"
         if not path.exists():
             continue
-        for line in open(path):
-            if not line.strip():
-                continue
-            t = json.loads(line)
-            pid = t.get("problem_id")
-            if not pid:
-                continue
-            cur = best.get(pid)
-            ok = bool(t.get("success"))
-            # Prefer success over non-success; among equals keep the
-            # earliest iteration.
-            if cur is None or (ok and not cur[1]):
-                best[pid] = (f"iter{k:02d}", ok)
+        with path.open(encoding="utf-8") as traces:
+            for line in traces:
+                if not line.strip():
+                    continue
+                t = json.loads(line)
+                pid = t.get("problem_id")
+                if not pid:
+                    continue
+                cur = best.get(pid)
+                ok = bool(t.get("assembly_passed"))
+                if cur is None or (ok and not cur[1]):
+                    best[pid] = (f"iter{k:02d}", ok)
     solved = sorted(p for p, (_, ok) in best.items() if ok)
     first_solved: dict[str, int] = {}
     for _, (it, ok) in best.items():

@@ -45,6 +45,7 @@ from openai import AsyncOpenAI
 
 from . import prompts
 from .graph import (
+    _find_real_proof_by,
     check_dep_blocks_compile,
     extract_lean_code_from_text,
     parse_blueprint_file,
@@ -79,6 +80,7 @@ from .search import (
     resolve_search_server,
     search_mathlib_async,
 )
+from .traces import load_resume_traces
 
 # Fixed name (not __name__): when run with `python -m`, __name__ is "__main__".
 log = logging.getLogger("goedel_architect.blueprint")
@@ -426,7 +428,7 @@ def _extract_main_signature(text: str, theorem_name: str) -> str | None:
     if not m:
         return None
     rest = text[m.start():]
-    by_match = re.search(r':=\s*by\b', rest)
+    by_match = _find_real_proof_by(rest)
     if not by_match:
         return None
     return rest[:by_match.start()]
@@ -1032,7 +1034,7 @@ def graft_main_signature(
 
     tail_start = m.start()
     tail = code[tail_start:]
-    by_m = re.search(r':=\s*by\b', tail)
+    by_m = _find_real_proof_by(tail)
     if not by_m:
         return code
 
@@ -1974,16 +1976,11 @@ async def async_main():
     existing_traces: list[dict] = []
     solved_pids: set[str] = set()
     if args.resume and traces_path.exists():
-        with open(traces_path) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                entry = json.loads(line)
-                existing_traces.append(entry)
-                done_keys.add((entry["problem_id"], entry.get("sample", 0)))
-                if entry.get("success"):
-                    solved_pids.add(entry["problem_id"])
+        existing_traces = load_resume_traces(traces_path)
+        for entry in existing_traces:
+            done_keys.add((entry["problem_id"], entry.get("sample", 0)))
+            if entry.get("success"):
+                solved_pids.add(entry["problem_id"])
         log.info("Resumed %d completed conversations from %s",
                  len(done_keys), traces_path)
         if args.early_stop:

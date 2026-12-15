@@ -44,7 +44,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import httpx
 from openai import AsyncOpenAI
 
 from . import graph
@@ -93,6 +92,7 @@ from .llm import (
     setup_logger,
 )
 from .negation import build_negation_formal_statement
+from .traces import load_resume_traces
 from .search import (
     DEFAULT_SEARCH_SERVER,
     MATHLIB_SEARCH_TOOL,
@@ -2873,7 +2873,7 @@ async def async_main():
         api_key=api_key,
         base_url=args.model_url,
         default_headers=default_headers(args),
-        timeout=httpx.Timeout(120.0, connect=15.0),
+        timeout=(15.0, 120.0, 120.0, 120.0),
     )
     extra_body = build_extra_body(args)
     search_server_url = resolve_search_server(args.search_server)
@@ -2898,18 +2898,11 @@ async def async_main():
     existing_traces: list[dict] = []
     solved_pids: set[str] = set()
     if args.resume and traces_path.exists():
-        with open(traces_path) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                entry = json.loads(line)
-                existing_traces.append(entry)
-                done_keys.add(
-                    (entry["problem_id"], entry.get("sample", 0)),
-                )
-                if entry.get("success"):
-                    solved_pids.add(entry["problem_id"])
+        existing_traces = load_resume_traces(traces_path)
+        for entry in existing_traces:
+            done_keys.add((entry["problem_id"], entry.get("sample", 0)))
+            if entry.get("assembly_passed"):
+                solved_pids.add(entry["problem_id"])
         log.info(
             "Resumed %d completed traces from %s",
             len(done_keys), traces_path,
@@ -3042,19 +3035,9 @@ async def async_main():
 
         fc = trace.get("final_code")
         if fc:
-            # A "proved" blueprint must be a real proof of the main
-            # theorem. If any node was discharged via the negation
-            # pathway (model proved the sub-lemma's negation, i.e. that
-            # the lemma is false), the file is a disproof of a node, not
-            # a proof of the theorem — bucket it as unproved so the
-            # reviser still sees it as needing restructuring.
-            is_real_proof = (
-                trace.get("success")
-                and not trace.get("nodes_solved_via_negation")
-            )
             bucket = (
                 "proved_blueprints"
-                if is_real_proof
+                if trace.get("assembly_passed")
                 else "unproved_blueprints"
             )
             out_lean = (
@@ -3089,7 +3072,7 @@ async def async_main():
                     continue
                 trace = await run_and_save(problem, si)
                 traces_for_problem.append(trace)
-                if trace.get("success"):
+                if trace.get("assembly_passed"):
                     log.info(
                         "[%s] Solved on sample %d (attempt %d/%d)",
                         pid, si, si + 1, num_samples,

@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import re
 
+from .graph import strip_lean_comments_and_strings
+
 __all__ = ["build_negation_formal_statement"]
 
 
@@ -71,6 +73,7 @@ def _find_sig_colon(s: str) -> int:
     which means there are no binders *and* no conclusion, i.e.
     parse fail).
     """
+    s = strip_lean_comments_and_strings(s)
     depth = 0
     i = 0
     n = len(s)

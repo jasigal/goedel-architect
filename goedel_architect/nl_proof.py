@@ -38,10 +38,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
 import openai
 
 from . import prompts
+from .llm import create_chat_stream
 
 # Fixed name (not __name__): when run with `python -m`, __name__ is "__main__".
 log = logging.getLogger("goedel_architect.nl_proof")
@@ -189,7 +189,7 @@ async def _stream_chat(
     prompt_tokens = completion_tokens = cached_tokens = 0
     cost_usd = 0.0
 
-    stream = await client.chat.completions.create(**kwargs)
+    stream = await create_chat_stream(client, **kwargs)
     try:
         stream_iter = stream.__aiter__()
         while True:
@@ -773,14 +773,20 @@ async def _run_one(
     extra_body: dict,
     out_dir: Path,
     trace_fh,
-    resume_pids: set[str],
 ) -> dict | None:
     pid = _pid_of(problem)
     pid_dir = out_dir / pid
     result_path = pid_dir / "result.json"
-    if args.resume and pid in resume_pids and result_path.exists():
-        log.info("[%s] skip (resume)", pid)
-        return None
+    if args.resume and result_path.is_file():
+        try:
+            previous = json.loads(result_path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            log.warning("[%s] saved result is incomplete; rerunning", pid)
+        else:
+            if isinstance(previous, dict) and previous.get("status") in ("solved", "failed"):
+                log.info("[%s] reusing saved result (resume)", pid)
+                return previous
+            log.warning("[%s] saved result has no usable status; rerunning", pid)
     async with sem:
         try:
             result = await solve_problem_multipass(
@@ -815,7 +821,7 @@ async def main_async(args: argparse.Namespace) -> None:
     api_key = _get_api_key(args.api_key_env)
     client = openai.AsyncOpenAI(
         base_url=args.model_url, api_key=api_key,
-        timeout=httpx.Timeout(args.request_timeout, connect=15.0),
+        timeout=(15.0, args.request_timeout, args.request_timeout, args.request_timeout),
     )
     extra_body = _build_extra_body(args.provider, args.reasoning_effort,
                                    args.model_url)
@@ -830,23 +836,14 @@ async def main_async(args: argparse.Namespace) -> None:
         problems = problems[: args.limit]
     log.info("loaded %d problems from %s", len(problems), args.input)
 
-    resume_pids: set[str] = set()
-    if args.resume:
-        for sub in out_dir.iterdir() if out_dir.exists() else []:
-            if sub.is_dir() and (sub / "result.json").exists():
-                resume_pids.add(sub.name)
-        log.info("resume: skipping %d already-done problems", len(resume_pids))
-
     traces_path = out_dir / "traces.jsonl"
-    trace_fh = open(traces_path, "a")
     sem = asyncio.Semaphore(args.concurrency)
     t0 = time.monotonic()
-    tasks = [
-        _run_one(sem, client, p, args, extra_body, out_dir, trace_fh, resume_pids)
-        for p in problems
-    ]
-    results = await asyncio.gather(*tasks, return_exceptions=False)
-    trace_fh.close()
+    with traces_path.open("a", encoding="utf-8") as trace_fh:
+        results = await asyncio.gather(*(
+            _run_one(sem, client, p, args, extra_body, out_dir, trace_fh)
+            for p in problems
+        ))
 
     # Aggregate summary.
     solved = sum(1 for r in results if r and r.get("status") == "solved")

@@ -34,6 +34,7 @@ import os
 import re
 from collections import Counter
 
+from .graph import _split_signature_and_body
 from .lean import DEFAULT_LEAN_SERVER, check_lean_async
 
 FOUNDATIONAL = {"propext", "Classical.choice", "Quot.sound"}
@@ -46,16 +47,13 @@ _AXIOM_LIST = re.compile(rf"\[\s*({_AXIOM_NAME}(?:\s*,\s*{_AXIOM_NAME})*)\s*\]")
 def theorem_sig(formal_statement: str, name: str | None = None) -> str | None:
     """Return the whitespace-normalized signature `theorem <name> ... :`
     (everything up to the `:=` that begins the proof), or None."""
-    s = formal_statement
-    m = re.search(r"\b(theorem|lemma)\s+([A-Za-z0-9_'.]+)", s)
+    identifier = re.escape(name) if name else r"[A-Za-z0-9_'.]+"
+    m = re.search(r"\b(?:theorem|lemma)\s+" + identifier + r"(?![\w'.])", formal_statement)
     if not m:
         return None
-    start = m.start()
-    # find the ':=' that opens the body (first top-level := after the decl)
-    body = re.search(r":=", s[start:])
+    sig, body = _split_signature_and_body(formal_statement[m.start():])
     if not body:
         return None
-    sig = s[start:start + body.start()]
     return re.sub(r"\s+", " ", sig).strip()
 
 
@@ -65,24 +63,25 @@ def main_theorem_name(formal_statement: str) -> str | None:
 
 
 def solved_candidates(run_dir: str):
-    """Return the first claimed proof per problem from the prover traces of
-    every iteration (`iterNN/prove/traces.jsonl`)."""
+    """Return the first checked assembly per problem, or its first claim."""
     best: dict[str, dict] = {}
-    for root in [run_dir]:
-        for tf in sorted(glob.glob(os.path.join(root, "iter*/prove/traces.jsonl"))):
-            try:
-                for line in open(tf):
+    for tf in sorted(glob.glob(os.path.join(run_dir, "iter*/prove/traces.jsonl"))):
+        try:
+            with open(tf, encoding="utf-8") as traces:
+                for line in traces:
+                    if not line.strip():
+                        continue
                     t = json.loads(line)
-                    # accept either the assembly gate OR the pipeline's
-                    # `success` flag — both claim a complete proof; the
-                    # rigorous gates below are the real arbiter.
                     if not (t.get("assembly_passed") or t.get("success")):
                         continue
                     pid = t.get("problem_id")
-                    if pid and t.get("final_code") and pid not in best:
+                    if not pid or not t.get("final_code"):
+                        continue
+                    current = best.get(pid)
+                    if current is None or (t.get("assembly_passed") and not current.get("assembly_passed")):
                         best[pid] = t
-            except (OSError, json.JSONDecodeError):
-                continue
+        except (OSError, json.JSONDecodeError):
+            continue
     return best
 
 
@@ -120,11 +119,7 @@ async def verify_one(pid, trace, official_stmt, lean_server, timeout, allow_nati
     name = main_theorem_name(official_stmt)
     # gate 1: statement fidelity — proof must contain the official signature verbatim
     off_sig = theorem_sig(official_stmt)
-    proof_sig = None
-    if name:
-        m = re.search(r"\b(?:theorem|lemma)\s+" + re.escape(name) + r"\b", code)
-        if m:
-            proof_sig = theorem_sig(code[m.start():], name)
+    proof_sig = theorem_sig(code, name) if name else None
     if off_sig is None or proof_sig is None or off_sig != proof_sig:
         return pid, "FAIL_SIG", set()
     # A worker timeout can arrive as a normal HTTP response.

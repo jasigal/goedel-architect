@@ -37,7 +37,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import httpx
 from openai import AsyncOpenAI
 
 from . import blueprint
@@ -71,6 +70,7 @@ from .search import (
     resolve_search_server,
     search_mathlib_async,
 )
+from .traces import load_resume_traces
 
 # Pre-compile safeguards, violation rendering, and the graph-validity check
 # are shared with blueprint generation so feedback reads identically.
@@ -585,7 +585,7 @@ fallback in `graph.assemble_final_file`."""
         return pb
     g = node_result.get("grafted")
     if g:
-        m = re.search(r":=\s*by\b", g)
+        m = graph._find_real_proof_by(g)
         if m:
             out = g[m.end():].rstrip()
             out = re.sub(r"\n*#print\s+axioms\s+\S+\s*$", "", out).rstrip()
@@ -716,6 +716,12 @@ def _markdown_assembly_block(asm: dict) -> str:
             "previously-proved node — nothing to reuse."
         )
         return "\n".join(parts)
+    if not asm["compile_pass"]:
+        parts.append(
+            "The combined file failed its Lean check. The checked skeleton "
+            "will be carried forward with its placeholders."
+        )
+        return "\n".join(parts)
     fit = asm.get("fit_node_names") or []
     unfit = asm.get("unfit_node_names") or []
     pending = asm.get("pending_node_names") or []
@@ -790,13 +796,10 @@ pre-compile rejection from a real Lean error):
       7. SKELETON-OUT: every theorem/lemma body is `:= by sorry_using \
 [deps]` (no real tactics — the next pipeline stage fills them in)
 
-    On all pre-checks pass: graft the canonical main signature, send to \
-gateway. On compile pass: run the per-node assembly check (test-graft \
-each prior proof body in isolation; build a partial assembly with \
-fitting bodies) and then the graph-validity check (statement / proof \
-fields, cycles / self-loops / undeclared deps, single main theorem, \
-reachability from main theorem). All three (compile + assembly + \
-validity) must pass for the revision to be accepted.
+After the pre-checks, compile the canonical skeleton and validate its
+graph and per-target dependency blocks. Test each reusable proof in
+isolation and then compile the partial assembly. If the partial
+assembly fails, carry forward the checked skeleton.
     """
     pre_checks: list[tuple[str, list[dict] | None]] = [
         ("unbalanced_block_comment", check_unbalanced_block_comment(code)),
@@ -965,7 +968,7 @@ validity) must pass for the revision to be accepted.
     )
     trace["total_lean_time"] += asm["compile_time"]
     trace["final_code"] = strip_annotations(
-        asm["assembled_code"] if asm["attempted"] else safe_code
+        asm["assembled_code"] if asm["compile_pass"] else safe_code
     )
     trace["final_skeleton"] = strip_annotations(safe_code)
     turn_record["assembly"] = {
@@ -998,8 +1001,7 @@ validity) must pass for the revision to be accepted.
         )
         if not asm["compile_pass"]:
             log.warning(
-                "[%s] partial assembly compile unexpectedly FAILED "
-                "despite all per-node checks passing "
+                "[%s] partial assembly compile FAILED; using the checked skeleton "
                 "(fit=%s, unfit=%s, pending=%s, time=%.2fs)",
                 tag,
                 asm["fit_node_names"], asm["unfit_node_names"],
@@ -1444,6 +1446,17 @@ async def run_one_problem(
                     timeout=lean_timeout,
                 )
                 if ana is not None and ana.dead:
+                    pruned_files = dict.fromkeys(
+                        code for code in (pruned_code, pruned_skel) if code is not None
+                    )
+                    checks = await asyncio.gather(*(
+                        check_lean_async(code, lean_server_url, lean_timeout)
+                        for code in pruned_files
+                    ))
+                    analyses = [analyse_result(result) for result in checks]
+                    trace["total_lean_time"] += sum(a["time"] for a in analyses)
+                    if not all(a["pass_"] for a in analyses):
+                        raise ValueError("pruned revision failed its Lean check")
                     log.info(
                         "[%s/s%d] post-revise pruned %d dead nodes: "
                         "%s (reachable=%d unsolved=%d)",
@@ -1873,7 +1886,7 @@ async def async_main():
         api_key=api_key,
         base_url=args.model_url,
         default_headers=default_headers(args),
-        timeout=httpx.Timeout(120.0, connect=15.0),
+        timeout=(15.0, 120.0, 120.0, 120.0),
     )
     extra_body = build_extra_body(args)
     search_server_url = resolve_search_server(args.search_server)
@@ -1886,16 +1899,11 @@ async def async_main():
     existing: list[dict] = []
     solved_pids: set[str] = set()
     if args.resume and traces_path.exists():
-        with open(traces_path) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                r = json.loads(line)
-                existing.append(r)
-                done_keys.add((r["problem_id"], r.get("sample", 0)))
-                if r.get("success"):
-                    solved_pids.add(r["problem_id"])
+        existing = load_resume_traces(traces_path)
+        for r in existing:
+            done_keys.add((r["problem_id"], r.get("sample", 0)))
+            if r.get("success"):
+                solved_pids.add(r["problem_id"])
         log.info("Resume: %d completed samples loaded", len(done_keys))
         if args.early_stop:
             log.info(

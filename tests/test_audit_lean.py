@@ -1,4 +1,4 @@
-"""Open findings in the Lean client, blueprint parser, and verifier."""
+"""Regressions in the Lean client, blueprint parser, and verifier."""
 
 import json
 import tempfile
@@ -12,7 +12,6 @@ from goedel_architect import graph, lean, negation, verify
 
 
 class LeanClientBugs(unittest.TestCase):
-    @unittest.expectedFailure
     def test_sync_check_retries_classified_gateway_failure(self):
         results = iter([
             {"kind": "backend_unreachable", "error": "No worker available"},
@@ -40,7 +39,6 @@ class LeanClientBugs(unittest.TestCase):
 
 
 class BlueprintParserBugs(unittest.TestCase):
-    @unittest.expectedFailure
     def test_dependency_context_keeps_imports_after_a_module_comment(self):
         code = (
             "/- Copyright Example Authors -/\n"
@@ -53,7 +51,6 @@ class BlueprintParserBugs(unittest.TestCase):
         _, context = graph.build_dependency_block(target, nodes, header)
         self.assertIn("import Mathlib", context)
 
-    @unittest.expectedFailure
     def test_parser_ignores_placeholder_example_in_a_comment(self):
         code = (
             "@[blueprint]\ntheorem t : True := by\n"
@@ -64,17 +61,16 @@ class BlueprintParserBugs(unittest.TestCase):
         node, = nodes
         self.assertEqual((node.is_target, node.depends_on), (False, []))
 
-    @unittest.expectedFailure
     def test_parser_keeps_default_binder_in_signature(self):
-        signature = "theorem t (n : Nat := 0) : n = n"
-        code = f"@[blueprint]\n{signature} := by\n  sorry_using []\n"
-        _, nodes = graph.parse_blueprint_file(code)
-        node, = nodes
-        self.assertEqual(node.signature, signature)
+        for binder, conclusion in (("(n : Nat := 0)", "n = n"), ("(c : Char := '[')", "c = c")):
+            with self.subTest(binder=binder):
+                signature = f"theorem t {binder} : {conclusion}"
+                code = f"@[blueprint]\n{signature} := by\n  sorry_using []\n"
+                _, (node,) = graph.parse_blueprint_file(code)
+                self.assertEqual(node.signature, signature)
 
 
 class VerifierInputBugs(unittest.IsolatedAsyncioTestCase):
-    @unittest.expectedFailure
     async def test_proof_with_trailing_apostrophe_in_name_is_verified(self):
         name = "identity'"
         proof = f"theorem {name} : True := by trivial"
@@ -89,7 +85,6 @@ class VerifierInputBugs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("identity", "CLEAN", set()))
         check.assert_awaited_once_with(f"{proof}\n\n#print axioms {name}\n", "https://lean.test/check", 1)
 
-    @unittest.expectedFailure
     def test_candidate_reader_keeps_proofs_after_blank_line(self):
         rows = [{
             "problem_id": pid,
@@ -105,7 +100,6 @@ class VerifierInputBugs(unittest.IsolatedAsyncioTestCase):
 
 
 class NegationBugs(unittest.TestCase):
-    @unittest.expectedFailure
     def test_negation_handles_bracket_characters_inside_binder_strings(self):
         binder = '(h : "[" = "[")'
         statement = f"theorem t {binder} : False := by sorry"

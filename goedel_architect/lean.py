@@ -574,9 +574,10 @@ _SYNC_RETRY_BACKOFF_S = (600,)
 
 
 def check_lean_sync(code: str, lean_server_url: str, timeout: int) -> dict:
-    """Blocking variant of the Lean client (used by the Lean-backed
-    dead-node pruner). Retries forever on HTTP 429/5xx, transport errors, and
-    gateway transport-error strings, sleeping `_SYNC_RETRY_BACKOFF_S`."""
+    """Blocking variant of the Lean client used by the dead-node pruner.
+
+    Uses the same transport and per-snippet retry criteria as the async client.
+    """
     payload = {
         "snippets": [{"id": str(uuid_mod.uuid4()), "code": code}],
         "timeout": timeout,
@@ -598,10 +599,8 @@ def check_lean_sync(code: str, lean_server_url: str, timeout: int) -> dict:
         if retry_reason is None:
             results = data.get("results", [])
             last_result = results[0] if results else data
-            err = last_result.get("error") if isinstance(last_result, dict) else None
-            if not (err and _GATEWAY_TRANSIENT_RE.match(err)):
+            if not _should_retry_lean_result(last_result):
                 return last_result
-            retry_reason = err
 
         wait = _SYNC_RETRY_BACKOFF_S[min(attempt, len(_SYNC_RETRY_BACKOFF_S) - 1)]
         time.sleep(wait)

@@ -1,4 +1,4 @@
-"""Open findings in stage orchestration, resume, and model calls."""
+"""Regressions in stage orchestration, resume, and model calls."""
 
 import json
 import os
@@ -10,9 +10,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from openai import BadRequestError, _base_client
+from openai import BadRequestError
 
 from goedel_architect import blueprint, graph, llm, nl_proof, pipeline, prover, refine, search
+from goedel_architect.traces import load_resume_traces
 
 
 FORMAL_STATEMENT = "theorem t : True := by sorry"
@@ -25,7 +26,6 @@ def write_jsonl(path, *rows):
 
 
 class PipelinePreflightBugs(unittest.TestCase):
-    @unittest.expectedFailure
     def test_unused_nl_api_key_is_not_required(self):
         args = pipeline.parse_args([
             "problems.jsonl", "--model-url", "https://models.test/v1",
@@ -38,7 +38,6 @@ class PipelinePreflightBugs(unittest.TestCase):
             pipeline.check_llm(args)
         get.assert_called_once()
 
-    @unittest.expectedFailure
     def test_lean_preflight_rejects_missing_compiler_response(self):
         args = pipeline.parse_args(["problems.jsonl", "--lean-server", "https://lean.test/check"])
         response = httpx.Response(
@@ -49,9 +48,19 @@ class PipelinePreflightBugs(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pipeline.check_lean(args)
 
+    def test_lean_preflight_accepts_a_successful_probe(self):
+        args = pipeline.parse_args(["problems.jsonl", "--lean-server", "https://lean.test/check"])
+        response = httpx.Response(
+            200, request=httpx.Request("POST", args.lean_server),
+            json={"results": [{"response": {"messages": [
+                {"severity": "info", "data": "Nat : Type"},
+            ]}}]},
+        )
+        with patch.object(pipeline.httpx, "post", return_value=response):
+            pipeline.check_lean(args)
+
 
 class PipelineStageBugs(unittest.IsolatedAsyncioTestCase):
-    @unittest.expectedFailure
     async def test_rollup_counts_only_passing_assemblies_as_solved(self):
         node = {"success": True, "proof_body": "trivial"}
         failed_assembly = {"response": {"messages": [
@@ -81,7 +90,36 @@ class PipelineStageBugs(unittest.IsolatedAsyncioTestCase):
             summary = pipeline.rollup(root, 0)
         self.assertEqual(summary["solved_ids"], ["assembled_after_pruning"])
 
-    @unittest.expectedFailure
+    async def test_prover_keeps_sampling_after_a_rejected_assembly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skeletons, out = root / "blueprint", root / "prove"
+            out.mkdir()
+            write_jsonl(skeletons / "traces.jsonl", {
+                "problem_id": "p", "success": True, "formal_statement": FORMAL_STATEMENT,
+                "final_code": SKELETON, "final_skeleton": SKELETON,
+            })
+            first = {"problem_id": "p", "sample": 0, "final_code": SKELETON,
+                     "success": True, "assembly_passed": False}
+            second = {**first, "sample": 1, "success": False, "assembly_passed": True}
+            with (
+                patch.object(sys, "argv", [
+                    "prover", "--skeleton-results", str(skeletons), "--output", str(out),
+                    "--num-samples", "3", "--search-server", "none",
+                    "--problem-max-attempts", "1",
+                ]),
+                patch.object(prover, "setup_logger"),
+                patch.object(prover, "read_api_key", return_value="test-key"),
+                patch.object(prover, "AsyncOpenAI"),
+                patch.object(prover, "_node_results_path", None),
+                patch.object(prover, "_node_results_cache", {}),
+                patch.object(prover, "run_problem", AsyncMock(side_effect=[first, second])) as run,
+            ):
+                await prover.async_main()
+            self.assertEqual([call.kwargs["sample_idx"] for call in run.await_args_list], [0, 1])
+            self.assertTrue((out / "unproved_blueprints" / "p_s0.lean").is_file())
+            self.assertTrue((out / "proved_blueprints" / "p_s1.lean").is_file())
+
     async def test_blueprint_resume_recovers_after_a_partial_last_trace(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -91,7 +129,10 @@ class PipelineStageBugs(unittest.IsolatedAsyncioTestCase):
             write_jsonl(traces, first)
             with traces.open("a", encoding="utf-8") as handle:
                 handle.write('{"problem_id":"p","sample":1')
-            second = {"problem_id": "p", "sample": 1, "success": False}
+            second = {
+                "problem_id": "p", "sample": 1, "success": False,
+                "turns": [{"status": "compile_fail"}],
+            }
             with (
                 patch.object(sys, "argv", [
                     "blueprint", "--input", str(input_path), "--output", str(traces.parent),
@@ -107,7 +148,6 @@ class PipelineStageBugs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(run.await_args.kwargs["sample_idx"], 1)
             self.assertEqual([json.loads(line) for line in traces.read_text().splitlines()], [first, second])
 
-    @unittest.expectedFailure
     async def test_nl_resume_summary_includes_completed_proofs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -132,7 +172,6 @@ class PipelineStageBugs(unittest.IsolatedAsyncioTestCase):
 
 
 class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
-    @unittest.expectedFailure
     async def test_custom_search_host_uses_gateway_protocol(self):
         client = httpx.AsyncClient
         url = "https://example-leansearch.net/search"
@@ -153,7 +192,6 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payloads, [{"query": "addition commutativity", "top_k": 3}])
         self.assertEqual(result, records)
 
-    @unittest.expectedFailure
     async def test_chat_recovers_when_endpoint_requires_max_completion_tokens(self):
         error_text = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
         response = httpx.Response(400, request=httpx.Request("POST", "https://models.test/v1/chat/completions"))
@@ -165,25 +203,34 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
             )])
 
         async def create(**kwargs):
-            params.append({name: kwargs[name] for name in ("max_tokens", "max_completion_tokens") if name in kwargs})
-            if "max_tokens" in kwargs:
+            body = {**kwargs, **(kwargs.get("extra_body") or {})}
+            params.append(body)
+            if "max_tokens" in body:
                 raise BadRequestError(error_text, response=response, body={"param": "max_tokens"})
+            self.assertEqual(body.get("max_completion_tokens"), 1024)
             return stream()
 
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         result = await llm.chat_with_retry(
             client, tag="token-cap", model="strict-model",
             messages=[{"role": "user", "content": "Prove True."}], max_tokens=1024,
+            extra_body={"reasoning_effort": "high"},
         )
         self.assertEqual(result.choices[0].message.content, "Proof complete")
-        self.assertEqual(params[-1], {"max_completion_tokens": 1024})
+        self.assertEqual(len(params), 2)
+        self.assertEqual(params[-1]["reasoning_effort"], "high")
 
-    @unittest.skipUnless(
-        any(cls.__module__.startswith("httpx2.") for cls in _base_client.AsyncHttpxClientWrapper.__mro__),
-        "requires the OpenAI SDK's HTTPX2 transport",
-    )
-    @unittest.expectedFailure
-    async def test_prover_starts_with_httpx2_backed_openai_sdk(self):
+    async def test_other_bad_requests_are_not_retried(self):
+        response = httpx.Response(400, request=httpx.Request("POST", "https://models.test/v1/chat/completions"))
+        error = BadRequestError("unsupported temperature", response=response, body={"param": "temperature"})
+        create = AsyncMock(side_effect=error)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with self.assertRaises(BadRequestError) as rejected:
+            await llm.create_chat_stream(client, model="example-model", max_tokens=1024)
+        self.assertIs(rejected.exception, error)
+        create.assert_awaited_once()
+
+    async def test_prover_starts_with_installed_openai_transport(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             skeletons, out = root / "blueprint", root / "prove"
@@ -191,7 +238,9 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
                 "problem_id": "p", "success": True, "formal_statement": FORMAL_STATEMENT,
                 "final_code": SKELETON, "final_skeleton": SKELETON,
             })
-            write_jsonl(out / "traces.jsonl", {"problem_id": "p", "sample": 0, "success": True})
+            write_jsonl(out / "traces.jsonl", {
+                "problem_id": "p", "sample": 0, "success": True, "assembly_passed": True,
+            })
             with (
                 patch.object(sys, "argv", [
                     "prover", "--skeleton-results", str(skeletons), "--output", str(out),
@@ -207,7 +256,6 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
 
 
 class RefinementBugs(unittest.IsolatedAsyncioTestCase):
-    @unittest.expectedFailure
     async def test_revision_does_not_publish_assembly_that_failed_its_final_check(self):
         skeleton = (
             "import Mathlib\nimport Architect\n\n"
@@ -229,4 +277,26 @@ class RefinementBugs(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(compile_lean.await_count, 3)
         rejected_code = compile_lean.await_args.args[0]
-        self.assertFalse(trace.get("success") and trace.get("final_code") == rejected_code)
+        self.assertTrue(trace["success"])
+        self.assertFalse(trace["assembly_compile_pass"])
+        self.assertNotEqual(trace["final_code"], rejected_code)
+        self.assertEqual(trace["final_code"], trace["final_skeleton"])
+
+
+class ResumeTraceTests(unittest.TestCase):
+    def test_valid_unterminated_record_is_preserved_for_append(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "traces.jsonl"
+            original = '{"problem_id":"η"}'.encode()
+            path.write_bytes(original)
+            self.assertEqual(load_resume_traces(path), [{"problem_id": "η"}])
+            self.assertEqual(path.read_bytes(), original + b"\n")
+
+    def test_corrupt_complete_record_is_reported_without_truncating(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "traces.jsonl"
+            original = b'{"problem_id":"p"}\n{\n{"problem_id":"q"}\n'
+            path.write_bytes(original)
+            with self.assertRaises(json.JSONDecodeError):
+                load_resume_traces(path)
+            self.assertEqual(path.read_bytes(), original)

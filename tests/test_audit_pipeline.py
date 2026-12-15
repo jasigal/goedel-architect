@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from openai import BadRequestError
@@ -210,7 +210,8 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body.get("max_completion_tokens"), 1024)
             return stream()
 
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        client = Mock()
+        client.chat.completions.create = create
         result = await llm.chat_with_retry(
             client, tag="token-cap", model="strict-model",
             messages=[{"role": "user", "content": "Prove True."}], max_tokens=1024,
@@ -224,7 +225,8 @@ class EndpointCompatibilityBugs(unittest.IsolatedAsyncioTestCase):
         response = httpx.Response(400, request=httpx.Request("POST", "https://models.test/v1/chat/completions"))
         error = BadRequestError("unsupported temperature", response=response, body={"param": "temperature"})
         create = AsyncMock(side_effect=error)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        client = Mock()
+        client.chat.completions.create = create
         with self.assertRaises(BadRequestError) as rejected:
             await llm.create_chat_stream(client, model="example-model", max_tokens=1024)
         self.assertIs(rejected.exception, error)

@@ -83,21 +83,22 @@
             inherit kiminaEnv lean;
             src = inputs.kimina;
           };
-          application = (pythonSet.mkVirtualEnv "goedel-architect" workspace.deps.default).overrideAttrs (
-            old: {
-              meta = (old.meta or { }) // {
-                mainProgram = "goedel-architect";
-              };
-            }
-          );
+          cliEnv = pythonSet.mkVirtualEnv "goedel-architect-env" workspace.deps.default;
+          # Keep Python and dependency entry points out of the user's profile.
+          application =
+            withServer:
+            pkgs.runCommand "goedel-architect" { meta.mainProgram = "goedel-architect"; } ''
+              mkdir -p "$out/bin" "$out/libexec"
+              ln -s ${cliEnv} "$out/libexec/goedel-architect"
+              ln -s ${cliEnv}/bin/goedel-architect "$out/bin/goedel-architect"
+              ${lib.optionalString withServer ''
+                ln -s ${lib.getExe server} "$out/bin/goedel-architect-lean-server"
+              ''}
+            '';
         in
         {
-          default = application.overrideAttrs (old: {
-            postInstall = (old.postInstall or "") + ''
-              ln -s ${lib.getExe server} "$out/bin/goedel-architect-lean-server"
-            '';
-          });
-          goedel-architect = application;
+          default = application true;
+          goedel-architect = application false;
           lean-server = server;
           lean-project = lean.project;
           lean-repl = lean.repl;

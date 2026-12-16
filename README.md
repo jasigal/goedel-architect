@@ -188,7 +188,9 @@ Each stage directory has `traces.jsonl` (full conversations), `summary.json`
 (tokens, cost, solve rates) and `session.log`. Each stage also runs on its own:
 `uv run --locked python -m goedel_architect.<stage> --help`, where
 `<stage>` is `nl_proof`, `blueprint`, `prover` or `refine`. With Nix,
-use `./result/bin/python` after `nix build`.
+use `./result/libexec/goedel-architect/bin/python` after `nix build`.
+Both packages keep Python private so they can coexist with a separate
+Python installation in a Home Manager profile.
 
 Before trusting a result, re-check every claimed proof. The check compares
 the signature verbatim with the official statement, recompiles the file, and
